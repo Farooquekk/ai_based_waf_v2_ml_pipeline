@@ -1,3 +1,13 @@
+"""
+AIWAF - Synthetic HTTP Traffic Generator
+
+This script creates realistic, modern HTTP traffic samples (both benign traffic and
+various web attacks like SQLi, XSS, SSRF, Command Injection, etc.). 
+
+The generated data supplements older baseline datasets (like CSIC 2010) with 
+modern headers, APIs, and attack patterns. Output is saved to the dataset folder.
+"""
+
 import argparse
 import os
 import random

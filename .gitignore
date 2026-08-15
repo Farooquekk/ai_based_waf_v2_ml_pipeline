@@ -1,4 +1,8 @@
-
+# Virtual environment
 venv/
+.env/
 __pycache__/
+
+# Large datasets / checkpoints (keep code, exclude massive artifacts if needed)
 *.pyc
+.ipynb_checkpoints/
