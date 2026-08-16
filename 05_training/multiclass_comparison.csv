@@ -1,0 +1,6 @@
+model,accuracy,macro_f1,train_time
+logistic_regression,0.8045,0.7878,8.8
+random_forest,0.933,0.9804,2.99
+xgboost,0.9427,0.9864,19.05
+svm,0.8479,0.8974,1237.34
+neural_network,0.9296,0.9781,169.44
