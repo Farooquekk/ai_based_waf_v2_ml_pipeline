@@ -6,3 +6,9 @@ __pycache__/
 # Large datasets / checkpoints (keep code, exclude massive artifacts if needed)
 *.pyc
 .ipynb_checkpoints/
+
+# Ignore heavy preprocessed NumPy arrays
+models/*.npy
+
+# Keep lightweight metadata and fitted transformers
+!models/*.pkl
