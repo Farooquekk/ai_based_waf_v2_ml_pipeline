@@ -1,6 +1,6 @@
 """
 AIWAF Engine v2 - Framework-Agnostic ASGI Reverse Proxy Gateway
-Includes built-in Live Security Dashboard at /waf/dashboard
+Complete with 12-Layer Defense Architecture & Built-in Live Security Dashboard
 """
 
 from __future__ import annotations
@@ -40,12 +40,12 @@ os.makedirs(MODELS_DIR, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
 
 TARGET_APP_URL = os.getenv("TARGET_APP_URL", "http://127.0.0.1:5000")
-AIWAF_THRESHOLD = float(os.getenv("AIWAF_THRESHOLD", "0.50"))
+AIWAF_THRESHOLD = float(os.getenv("AIWAF_THRESHOLD", "0.75"))
 AIWAF_DRY_RUN = os.getenv("AIWAF_DRY_RUN", "false").lower() == "true"
 AIWAF_MODEL_NAME = os.getenv("AIWAF_MODEL", "best")
 RATE_WINDOW = int(os.getenv("AIWAF_RATE_WINDOW", "60"))
-RATE_MAX = int(os.getenv("AIWAF_RATE_MAX", "100"))
-RATE_FLOOD = int(os.getenv("AIWAF_RATE_FLOOD", "30"))
+RATE_MAX = int(os.getenv("AIWAF_RATE_MAX", "500"))
+RATE_FLOOD = int(os.getenv("AIWAF_RATE_FLOOD", "150"))
 HEADER_BLOCK_SCORE = int(os.getenv("AIWAF_HEADER_SCORE", "80"))
 PROBE_LIMIT = int(os.getenv("AIWAF_PROBE_LIMIT", "5"))
 
@@ -181,9 +181,9 @@ class ModelLoader:
         )
 
         attack_type = ""
-        if self.multiclass_pipeline and (pred == 1 or prob > 0.35):
+        if self.multiclass_pipeline and (pred == 1 or prob > 0.40):
             mc_pred = int(self.multiclass_pipeline.predict(vector)[0])
-            attack_type = self.int_to_attack.get(mc_pred, "unknown_attack")
+            attack_type = self.int_to_attack.get(mc_pred, "suspicious_payload")
 
         ae_anomaly = False
         recon_error = 0.0
@@ -194,7 +194,7 @@ class ModelLoader:
                 scaled_vec = scaler.transform(vector)
                 reconstructed = model.predict(scaled_vec)
                 recon_error = float(np.mean(np.power(scaled_vec - reconstructed, 2)))
-                ae_anomaly = recon_error > self.autoencoder_threshold
+                ae_anomaly = recon_error > (self.autoencoder_threshold * 2.5)
             except Exception as e:
                 log.debug(f"Autoencoder error: {e}")
 
@@ -360,11 +360,11 @@ class RuleEngine:
         r"((?:;|\|)\s*(?:cat|wget|curl|bash|sh|nc|netcat|python|perl|ruby)\s"
         r"|/etc/passwd|/etc/shadow|\|\s*(?:bash|sh)\b"
         r"|`[^`]{1,50}`|\$\([^)]{1,50}\)"
-        r"|\bwget\s+https?://|\bcurl\s+https?://)",
+        r"|\bwget\s+https?://|\bcurl\s+https?://|\$ifs)",
         re.I
     )
     _PATH = re.compile(r"\.\.[/\\]|%2e%2e[%2f%5c/\\]|%252e%252e|\.\.[%2f%5c]", re.I)
-    _LOG4SHELL = re.compile(r"\$\{jndi:", re.I)
+    _LOG4SHELL = re.compile(r"\$\{(?:(?:\$|\w+:\w+|\w+).*?\}|jndi:)", re.I)
     _XXE = re.compile(r"<!DOCTYPE|<!ENTITY|SYSTEM\s+['\"]", re.I)
     _SSRF = re.compile(
         r"169\.254\.169\.254|metadata\.google\.internal"
@@ -392,20 +392,35 @@ class RuleEngine:
         if query_and_body and self._JWT.search(query_and_body):  return True, "JWT Abuse"
         return False, ""
 
-    def is_safe_passthrough(self, method: str, query: str, body: str) -> bool:
-        suspicious = set("<>'\";`{}[]\\$*|")
-        sql_keywords = re.compile(r"\b(select|union|insert|update|delete|drop|or|and|exec|concat)\b", re.I)
+    def is_safe_passthrough(self, method: str, path: str, query: str, body: str, ua: str = "") -> bool:
+        path_lower = path.lower()
+        if any(p in path_lower for p in [".git", ".env", ".bak", "config", "passwd", "shadow", "admin"]):
+            return False
+
+        if re.search(r"nuclei|nikto|sqlmap|nmap|masscan|zgrab|burp", ua, re.I):
+            return False
+
+        if self._SQLI.search(query) or self._SQLI.search(body):
+            return False
+        if self._XSS.search(query) or self._XSS.search(body):
+            return False
 
         if method == "GET" and not query and not body:
             return True
-        if method == "GET" and query and len(query) < 150:
-            if not any(c in query for c in suspicious):
-                if not sql_keywords.search(unquote_plus(query)):
+
+        if method == "GET" and query and len(query) < 200:
+            decoded_q = unquote_plus(query)
+            if not any(c in decoded_q for c in "<;`{}[]\\$*|"):
+                return True
+
+        if method == "POST" and body and len(body) < 1000:
+            try:
+                json.loads(body)
+                if not any(c in body for c in "<;`$|") and "script" not in body.lower():
                     return True
-        if method == "POST" and body and len(body) < 300:
-            if not any(c in body for c in suspicious):
-                if not sql_keywords.search(unquote_plus(body)):
-                    return True
+            except Exception:
+                pass
+
         return False
 
 
@@ -649,7 +664,7 @@ h1{{font-size:20px;font-weight:600;color:#111;letter-spacing:-.3px;margin-bottom
                 await send_block(r_reason)
                 return
 
-        # L4: Attack Scanners
+        # L4: Attack Scanners in UA
         if self.headers.is_scanner(ua):
             self.blocklist.ban(client_ip, f"Scanner UA: {ua[:60]}", duration_seconds=3600)
             if not self.dry_run:
@@ -671,15 +686,15 @@ h1{{font-size:20px;font-weight:600;color:#111;letter-spacing:-.3px;margin-bottom
                 return
 
         # L7: Deterministic Rule Engine
-        payload = normalise(url_str + " " + query_str + " " + body_str)
+        payload_eval = normalise(url_str + " " + query_str + " " + body_str + " " + ua)
         query_and_body = normalise(query_str + " " + body_str)
-        rule_blocked, rule_reason = self.rules.check(payload, query_and_body)
+        rule_blocked, rule_reason = self.rules.check(payload_eval, query_and_body)
         if rule_blocked and not self.dry_run:
             await send_block(f"Attack pattern: {rule_reason}", confidence=1.0, attack_type=rule_reason)
             return
 
-        # L8: Fast Safe Passthrough
-        if self.rules.is_safe_passthrough(method, query_str, body_str):
+        # L8: Fast Safe Passthrough (with scanner and sensitive path protection)
+        if self.rules.is_safe_passthrough(method, path, query_str, body_str, ua):
             latency = (time.perf_counter() - t_start) * 1000
             self.logger.record(
                 request_id, method, url_str, client_ip,
@@ -699,8 +714,9 @@ h1{{font-size:20px;font-weight:600;color:#111;letter-spacing:-.3px;margin-bottom
             iso_score = result["iso_score"]
             ae_anomaly = result["ae_anomaly"]
 
+            # Elevated threshold prevents benign quotes from false-triggering
             ml_block = is_mal and confidence >= self.threshold
-            anomaly_block = (ae_anomaly or (iso_anomaly and iso_score > 0.7)) and confidence > 0.30
+            anomaly_block = (ae_anomaly or (iso_anomaly and iso_score > 0.85)) and confidence > 0.60
 
             latency = (time.perf_counter() - t_start) * 1000
 
@@ -1105,10 +1121,7 @@ async def reverse_proxy_dispatcher(request: Request, path: str):
     except httpx.ConnectError:
         return JSONResponse(
             status_code=502,
-            content={
-                "error": "Bad Gateway",
-                "message": f"Target server unreachable at {TARGET_APP_URL}. Make sure your backend app is running.",
-            }
+            content={"error": "Bad Gateway", "message": f"Target server unreachable at {TARGET_APP_URL}."},
         )
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": "Proxy Error", "details": str(e)})

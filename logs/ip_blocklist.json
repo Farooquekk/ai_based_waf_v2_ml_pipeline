@@ -1,7 +1,7 @@
 {
   "127.0.0.1": {
-    "reason": "Scanner UA: sqlmap/1.7#stable",
-    "banned_at": "2026-08-17T01:02:19.874064Z",
-    "expires": 1786932139.8740644
+    "reason": "Scanner UA: Mozilla/5.00 (Nikto/2.1.6) (Evasions:None) (Test:Port Check)",
+    "banned_at": "2026-08-17T01:34:47.796323Z",
+    "expires": 1786934087.7963233
   }
 }
