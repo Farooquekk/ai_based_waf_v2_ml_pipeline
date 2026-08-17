@@ -1,0 +1,7 @@
+{
+  "127.0.0.1": {
+    "reason": "Scanner UA: sqlmap/1.7#stable",
+    "banned_at": "2026-08-17T01:02:19.874064Z",
+    "expires": 1786932139.8740644
+  }
+}
