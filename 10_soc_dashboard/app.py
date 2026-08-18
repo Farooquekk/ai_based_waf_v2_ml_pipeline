@@ -41,9 +41,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# ══════════════════════════════════════════════════════════════════════════════
 # THEME STATE & ADAPTIVE DESIGN TOKENS
-# ══════════════════════════════════════════════════════════════════════════════
 if "theme" not in st.session_state:
     st.session_state.theme = "Dark"
 
@@ -286,9 +284,7 @@ def style_plotly(fig: go.Figure, height: int = 280) -> go.Figure:
     return fig
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # SIDEBAR CONTROLS
-# ══════════════════════════════════════════════════════════════════════════════
 st.sidebar.markdown("### 🛡️ AIWAF Console")
 st.sidebar.caption("Enterprise Threat Telemetry v2.4")
 
@@ -350,9 +346,7 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
-# ══════════════════════════════════════════════════════════════════════════════
 # VIEW 1: THREAT INTELLIGENCE
-# ══════════════════════════════════════════════════════════════════════════════
 if nav == "Threat Intelligence":
     if df_logs.empty:
         st.markdown(f"""
@@ -437,9 +431,7 @@ if nav == "Threat Intelligence":
             st.plotly_chart(style_plotly(fig_bar, height=270), use_container_width=True)
             st.markdown('</div>', unsafe_allow_html=True)
 
-# ══════════════════════════════════════════════════════════════════════════════
 # VIEW 2: LIVE INGESTION FEED
-# ══════════════════════════════════════════════════════════════════════════════
 elif nav == "Live Ingestion Feed":
     st.markdown('<div class="soc-panel"><div class="soc-panel-title">Request Telemetry Stream</div>', unsafe_allow_html=True)
     if not df_logs.empty:
@@ -481,9 +473,7 @@ elif nav == "Live Ingestion Feed":
         st.info("Log stream is empty.")
     st.markdown('</div>', unsafe_allow_html=True)
 
-# ══════════════════════════════════════════════════════════════════════════════
 # VIEW 3: FORENSICS & VECTORS
-# ══════════════════════════════════════════════════════════════════════════════
 elif nav == "Forensics & Vectors":
     if df_logs.empty or df_logs["is_malicious"].sum() == 0:
         st.info("No threat logs available for forensics.")
@@ -516,9 +506,7 @@ elif nav == "Forensics & Vectors":
             st.plotly_chart(style_plotly(fig_layers, height=290), use_container_width=True)
             st.markdown('</div>', unsafe_allow_html=True)
 
-# ══════════════════════════════════════════════════════════════════════════════
 # VIEW 4: IP ACCESS CONTROL
-# ══════════════════════════════════════════════════════════════════════════════
 elif nav == "IP Access Control":
     c_form, c_table = st.columns([1, 2])
 
@@ -562,9 +550,7 @@ elif nav == "IP Access Control":
                         st.error(f"Unban error: {e}")
         st.markdown('</div>', unsafe_allow_html=True)
 
-# ══════════════════════════════════════════════════════════════════════════════
 # VIEW 5: RETRAINING PIPELINE
-# ══════════════════════════════════════════════════════════════════════════════
 elif nav == "Retraining Pipeline":
     st.markdown('<div class="soc-panel"><div class="soc-panel-title">Continuous ML Retraining & Ingestion</div>', unsafe_allow_html=True)
     st.write("Trigger automated ingestion of production traffic logs into the Isolation Forest & Deep Autoencoder baseline.")

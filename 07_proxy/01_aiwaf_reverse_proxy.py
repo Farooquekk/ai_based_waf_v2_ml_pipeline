@@ -392,36 +392,22 @@ class RuleEngine:
         if query_and_body and self._JWT.search(query_and_body):  return True, "JWT Abuse"
         return False, ""
 
-    def is_safe_passthrough(self, method: str, path: str, query: str, body: str, ua: str = "") -> bool:
-        path_lower = path.lower()
-        if any(p in path_lower for p in [".git", ".env", ".bak", "config", "passwd", "shadow", "admin"]):
+    def is_safe_passthrough(self, method: str, path: str, query_str: str, body_str: str, ua: str = "") -> bool:
+        if method not in ("GET", "HEAD", "OPTIONS", "POST"):
             return False
 
-        if re.search(r"nuclei|nikto|sqlmap|nmap|masscan|zgrab|burp", ua, re.I):
+        # Fast check for dangerous characters in URI
+        raw_combined = f"{path}?{query_str}".lower()
+        if any(c in raw_combined for c in ("<", ";", "`", "$", "|", "'", '"')):
             return False
 
-        if self._SQLI.search(query) or self._SQLI.search(body):
-            return False
-        if self._XSS.search(query) or self._XSS.search(body):
-            return False
+        # Fast check for dangerous characters in POST body
+        if method == "POST" and body_str:
+            # If body contains SQL/XSS/Command injection delimiters, send to deep inspection
+            if any(c in body_str for c in ("<", ";", "`", "$", "|", "'", '"', "--", "/*")):
+                return False
 
-        if method == "GET" and not query and not body:
-            return True
-
-        if method == "GET" and query and len(query) < 200:
-            decoded_q = unquote_plus(query)
-            if not any(c in decoded_q for c in "<;`{}[]\\$*|"):
-                return True
-
-        if method == "POST" and body and len(body) < 1000:
-            try:
-                json.loads(body)
-                if not any(c in body for c in "<;`$|") and "script" not in body.lower():
-                    return True
-            except Exception:
-                pass
-
-        return False
+        return True
 
 
 class WAFLogger:
@@ -530,8 +516,15 @@ class AIWAFMiddleware:
             body += message.get("body", b"")
             more_body = message.get("more_body", False)
 
+        # Multi-call compliant ASGI receive stream replayer (prevents 500 on POST forward)
+        has_read = False
+
         async def replay_receive():
-            return {"type": "http.request", "body": body, "more_body": False}
+            nonlocal has_read
+            if not has_read:
+                has_read = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return {"type": "http.request", "body": b"", "more_body": False}
 
         method = scope["method"]
         path = scope["path"]
@@ -693,7 +686,7 @@ h1{{font-size:20px;font-weight:600;color:#111;letter-spacing:-.3px;margin-bottom
             await send_block(f"Attack pattern: {rule_reason}", confidence=1.0, attack_type=rule_reason)
             return
 
-        # L8: Fast Safe Passthrough (with scanner and sensitive path protection)
+        # L8: Fast Safe Passthrough
         if self.rules.is_safe_passthrough(method, path, query_str, body_str, ua):
             latency = (time.perf_counter() - t_start) * 1000
             self.logger.record(
@@ -714,8 +707,9 @@ h1{{font-size:20px;font-weight:600;color:#111;letter-spacing:-.3px;margin-bottom
             iso_score = result["iso_score"]
             ae_anomaly = result["ae_anomaly"]
 
-            # Elevated threshold prevents benign quotes from false-triggering
-            ml_block = is_mal and confidence >= self.threshold
+            # Unknown attacks require 0.85+ confidence to prevent false positives on form inputs
+            req_threshold = 0.85 if attack_type in ("unknown_attack", "") else self.threshold
+            ml_block = is_mal and confidence >= req_threshold
             anomaly_block = (ae_anomaly or (iso_anomaly and iso_score > 0.85)) and confidence > 0.60
 
             latency = (time.perf_counter() - t_start) * 1000
@@ -729,16 +723,22 @@ h1{{font-size:20px;font-weight:600;color:#111;letter-spacing:-.3px;margin-bottom
                     return
             else:
                 self.logger.record(
-                    request_id, method, url_str, client_ip,
-                    {"is_malicious": False, "confidence": round(confidence, 4), "attack_type": "", "latency_ms": round(latency, 2)},
-                    blocked_by="allowed"
+                    request_id,
+                    method,
+                    url_str,
+                    client_ip,
+                    {
+                        "is_malicious": False,
+                        "confidence": round(confidence, 4),
+                        "attack_type": "",
+                        "latency_ms": round(latency, 2),
+                    },
+                    blocked_by="allowed",
                 )
         except Exception as e:
             log.error(f"[{request_id}] ML error: {e}")
 
         await self.app(scope, replay_receive, send)
-
-
 _app = FastAPI(title="AIWAF Engine v2", version="2.0.0")
 
 
