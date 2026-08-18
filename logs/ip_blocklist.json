@@ -1,7 +1,1 @@
-{
-  "127.0.0.1": {
-    "reason": "Scanner UA: Mozilla/5.00 (Nikto/2.1.6) (Evasions:None) (Test:Port Check)",
-    "banned_at": "2026-08-17T01:34:47.796323Z",
-    "expires": 1786934087.7963233
-  }
-}
+{}
