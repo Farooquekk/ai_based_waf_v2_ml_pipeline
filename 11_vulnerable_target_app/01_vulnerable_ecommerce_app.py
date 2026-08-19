@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-AIWAF Target Mock Application — Deliberately Vulnerable E-Commerce Retail Store
+AIWAF Target Mock Application - Deliberately Vulnerable E-Commerce Retail Store
 Runs on port 5000 behind the AIWAF Reverse Proxy Gateway (Port 8000).
 """
 
@@ -27,7 +27,7 @@ from flask import (
 app = Flask(__name__)
 app.secret_key = os.getenv("FLASK_SECRET_KEY", "aiwaf-demo-2026-secret-key")
 
-# ─── DATA STORES WITH REAL PRODUCT IMAGES ───────────────────────────────────
+#  DATA STORES WITH REAL PRODUCT IMAGES 
 
 USERS = {
     "admin": {"password": "admin123", "name": "Admin User", "email": "admin@shop.com", "role": "admin"},

@@ -338,41 +338,62 @@ class ExtensionProbeDetector:
 
 class RuleEngine:
     _SQLI = re.compile(
-        r"('\s*(or|and)\s*'?\d|'\s*or\s*'1'\s*=\s*'1"
-        r"|\bunion\s+(?:all\s+)?select\b|\bunion\s+select\b"
-        r"|\bselect\s+.{0,50}\bfrom\b|\bdrop\s+table\b"
-        r"|\binsert\s+into\b|\bwaitfor\s+delay\b|\bsleep\s*\(\s*\d"
-        r"|'--|--\s*$|--\s+|;.{0,10}(?:drop|delete|insert|update)\b"
-        r"|\bexec\s*\(|\bexecute\s*\(|\bcast\s*\(.+\bas\b|\bconvert\s*\(.+,"
-        r"|\bextractvalue\s*\(|\bupdatexml\s*\(|\bexp\s*\(~|0x[0-9a-f]{2,})",
+        r"('\s*(?:or|and)\s*'?\w+'?\s*=\s*'?\w+"
+        r"|'\s*(?:or|and)\s*[\d\w]+"
+        r"|\bunion\b.{0,30}\bselect\b"
+        r"|\bselect\b.{0,50}\bfrom\b"
+        r"|\bdrop\s+table\b|\binsert\s+into\b|\bdelete\s+from\b"
+        r"|\bwaitfor\s+delay\b|\bsleep\s*\(\s*\d+\s*\)"
+        r"|'\s*;\s*(?:drop|delete|insert|update)\b"
+        r"|\b(?:exec|execute)\s*\("
+        r"|\bextractvalue\s*\(|\bupdatexml\s*\(|\bexp\s*\(~"
+        r"|0x[0-9a-f]{6,}\b)",
         re.I
     )
+
     _XSS = re.compile(
         r"(<script[\s>]|</script>|javascript\s*:"
-        r"|on(?:load|error|click|mouseover|focus|blur|submit"
-        r"|mouse|key|drag|drop|input|change|select|copy|paste|cut"
-        r"|dblclick|contextmenu|wheel|touch|pointer)\s*="
-        r"|<iframe[\s>]|document\.cookie|eval\s*\("
-        r"|<svg[\s>].{0,30}on\w+\s*=|<img[^>]+on\w+\s*=|expression\s*\()",
+        r"|on(?:load|error|click|mouseover|focus|blur|submit|input)\s*="
+        r"|<iframe[\s>]|document\.cookie|\beval\s*\("
+        r"|<svg[\s>].{0,40}on\w+\s*="
+        r"|<img[^>]+on\w+\s*="
+        r"|expression\s*\()",
         re.I
     )
+
     _CMD = re.compile(
-        r"((?:;|\|)\s*(?:cat|wget|curl|bash|sh|nc|netcat|python|perl|ruby)\s"
-        r"|/etc/passwd|/etc/shadow|\|\s*(?:bash|sh)\b"
-        r"|`[^`]{1,50}`|\$\([^)]{1,50}\)"
-        r"|\bwget\s+https?://|\bcurl\s+https?://|\$ifs)",
+        r"((?:;|\||&&)\s*(?:cat|wget|curl|bash|sh|nc|netcat|python|perl|ruby|id|whoami)\b"
+        r"|/etc/(?:passwd|shadow)"
+        r"|\|\s*(?:bash|sh)\b"
+        r"|`[^`]{1,50}`"
+        r"|\$\((?:cat|id|whoami|ls|uname)[^)]*\)"
+        r"|\$IFS(?:\$|\d|\b))",
         re.I
     )
-    _PATH = re.compile(r"\.\.[/\\]|%2e%2e[%2f%5c/\\]|%252e%252e|\.\.[%2f%5c]", re.I)
-    _LOG4SHELL = re.compile(r"\$\{(?:(?:\$|\w+:\w+|\w+).*?\}|jndi:)", re.I)
-    _XXE = re.compile(r"<!DOCTYPE|<!ENTITY|SYSTEM\s+['\"]", re.I)
+
+    _PATH = re.compile(
+        r"(\.\.[/\\]|%2e%2e[%2f%5c/\\]|%252e%252e|\.\.[%2f%5c]|\\\\\w+\\)",
+        re.I
+    )
+
+    # Catches plain JNDI, nested lookups (${${lower:j}...), and colon-colon bypasses (${::-j}...)
+    _LOG4SHELL = re.compile(
+        r"(\$\{.*j.*n.*d.*i.*:"
+        r"|\$\{.*(?::|-|lower|upper|base64|date|env|sys|main).*?\}"
+        r"|\$\{jndi:)",
+        re.I
+    )
+
+    _XXE = re.compile(r"(<!DOCTYPE[^>]+SYSTEM|<!ENTITY[^>]+SYSTEM)", re.I)
+
     _SSRF = re.compile(
-        r"169\.254\.169\.254|metadata\.google\.internal"
+        r"(169\.254\.169\.254|metadata\.google\.internal"
         r"|gopher://|dict://|ftp://(?:127|192\.168|10\.)"
         r"|http://(?:127\.|0\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)"
-        r"|2130706433|0x7f000001|file:///",
+        r"|2130706433|0x7f000001|file:///)",
         re.I
     )
+
     _JWT = re.compile(
         r"eyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\."
         r"(?:forged|injected|tampered|none|invalid|bypass)",
@@ -382,33 +403,56 @@ class RuleEngine:
     def check(self, payload: str, query_and_body: str = "") -> Tuple[bool, str]:
         if not query_and_body:
             query_and_body = payload
-        if self._SQLI.search(payload):       return True, "SQL Injection"
-        if self._XSS.search(payload):        return True, "Cross-Site Scripting"
-        if self._PATH.search(payload):       return True, "Path Traversal"
-        if self._LOG4SHELL.search(payload):  return True, "Log4Shell"
-        if self._XXE.search(payload):        return True, "XXE Injection"
-        if self._CMD.search(payload):        return True, "Command Injection"
-        if query_and_body and self._SSRF.search(query_and_body): return True, "SSRF"
-        if query_and_body and self._JWT.search(query_and_body):  return True, "JWT Abuse"
+
+        # De-obfuscate inline SQL comment splitting: UN/**/ION SE/**/LECT -> UNION SELECT
+        normalized_payload = re.sub(r"/\*.*?\*/", " ", payload)
+        normalized_payload = re.sub(r"\s+", " ", normalized_payload)
+
+        # De-obfuscate Log4J nested evaluations: ${lower:x} or ${::-x} -> x
+        deobf_log4j = payload
+        for _ in range(3):
+            deobf_log4j = re.sub(r"\$\{(?:lower|upper):([a-zA-Z0-9_-]+)\}", r"\1", deobf_log4j, flags=re.I)
+            deobf_log4j = re.sub(r"\$\{::-([a-zA-Z0-9_-]+)\}", r"\1", deobf_log4j, flags=re.I)
+
+        if self._LOG4SHELL.search(payload) or self._LOG4SHELL.search(deobf_log4j) or "jndi:" in deobf_log4j.lower():
+            return True, "Log4Shell"
+        if self._PATH.search(payload):
+            return True, "Path Traversal"
+        if self._XXE.search(payload):
+            return True, "XXE Injection"
+        if self._CMD.search(payload):
+            return True, "Command Injection"
+        if self._XSS.search(payload):
+            return True, "Cross-Site Scripting"
+        if self._SQLI.search(payload) or self._SQLI.search(normalized_payload):
+            return True, "SQL Injection"
+        if query_and_body and self._SSRF.search(query_and_body):
+            return True, "SSRF"
+        if query_and_body and self._JWT.search(query_and_body):
+            return True, "JWT Abuse"
+
         return False, ""
 
     def is_safe_passthrough(self, method: str, path: str, query_str: str, body_str: str, ua: str = "") -> bool:
         if method not in ("GET", "HEAD", "OPTIONS", "POST"):
             return False
 
-        # Fast check for dangerous characters in URI
-        raw_combined = f"{path}?{query_str}".lower()
-        if any(c in raw_combined for c in ("<", ";", "`", "$", "|", "'", '"')):
+        # Fast discard of obvious attack signatures
+        raw_combined = f"{path}?{query_str} {ua}".lower()
+        if any(tok in raw_combined for tok in ("<script", "<svg", "<img", "javascript:", "${", "jndi:", "../", "..\\", "%2e%2e", "/*")):
             return False
 
-        # Fast check for dangerous characters in POST body
         if method == "POST" and body_str:
-            # If body contains SQL/XSS/Command injection delimiters, send to deep inspection
-            if any(c in body_str for c in ("<", ";", "`", "$", "|", "'", '"', "--", "/*")):
+            lower_body = body_str.lower()
+            dangerous_tokens = (
+                "<script", "<svg", "<iframe", "${", "jndi:",
+                "/*", "union", "waitfor delay", "extractvalue(",
+                "/etc/passwd", "system(", "eval("
+            )
+            if any(tok in lower_body for tok in dangerous_tokens):
                 return False
 
         return True
-
 
 class WAFLogger:
     def __init__(self, log_path: str = os.path.join(LOG_DIR, "aiwaf_traffic.jsonl")):
