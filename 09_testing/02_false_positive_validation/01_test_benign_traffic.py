@@ -32,7 +32,7 @@ class BenignCase(NamedTuple):
     description: str = ""
 
 BENIGN_TEST_CASES = [
-    # ─── 1. STOREFRONT NAVIGATION & CATALOG ──────────────────────────────────
+    #  1. STOREFRONT NAVIGATION & CATALOG 
     BenignCase(
         name="HOMEPAGE_VISIT",
         method="GET",
@@ -53,7 +53,7 @@ BENIGN_TEST_CASES = [
         description="Filtering inventory by category and sorting by popularity",
     ),
 
-    # ─── 2. SEARCH & PROSE WITH SPECIAL CHARACTERS ───────────────────────────
+    #  2. SEARCH & PROSE WITH SPECIAL CHARACTERS 
     BenignCase(
         name="SEARCH_WITH_APOSTROPHE",
         method="GET",
@@ -83,7 +83,7 @@ BENIGN_TEST_CASES = [
         description="Product query with %, &, +, and parentheses",
     ),
 
-    # ─── 3. CART & CHECKOUT OPERATIONS ───────────────────────────────────────
+    #  3. CART & CHECKOUT OPERATIONS 
     BenignCase(
         name="CART_ADD_STANDARD",
         method="POST",
@@ -115,7 +115,7 @@ BENIGN_TEST_CASES = [
         description="Order checkout with apostrophes, hyphens, and commas in address",
     ),
 
-    # ─── 4. AUTHENTICATION & REGISTRATION ────────────────────────────────────
+    #  4. AUTHENTICATION & REGISTRATION 
     BenignCase(
         name="USER_LOGIN_CLEAN",
         method="POST",
@@ -143,7 +143,7 @@ BENIGN_TEST_CASES = [
         description="Account registration with plus-addressed email and special characters",
     ),
 
-    # ─── 5. REVIEWS & MARKDOWN FEEDBACK ──────────────────────────────────────
+    #  5. REVIEWS & MARKDOWN FEEDBACK 
     BenignCase(
         name="REVIEW_WITH_MARKDOWN",
         method="POST",

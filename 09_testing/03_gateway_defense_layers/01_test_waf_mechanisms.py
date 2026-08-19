@@ -40,9 +40,9 @@ def run_tests() -> int:
     passed_tests = 0
     client = httpx.Client(timeout=5.0, follow_redirects=False)
 
-    # ─────────────────────────────────────────────────────────────────────────
+    
     # TEST 1: Scanner User-Agent Detection (Layer 4)
-    # ─────────────────────────────────────────────────────────────────────────
+    
     scanner_agents = [
         ("Nikto Scanner UA", "Mozilla/5.00 (Nikto/2.1.6) (Evasions:None) (Test:Port Check)"),
         ("sqlmap Injection Tool UA", "sqlmap/1.7.2#stable (https://sqlmap.org)"),
@@ -63,9 +63,9 @@ def run_tests() -> int:
     # Reset IP ban caused by scanner test
     client.get(f"{GATEWAY_URL}/waf/reset")
 
-    # ─────────────────────────────────────────────────────────────────────────
+    
     # TEST 2: Sensitive File Extension & Path Probing (Layer 6)
-    # ─────────────────────────────────────────────────────────────────────────
+    
     probe_paths = [
         ("Environment File Probe", "/.env"),
         ("Git Config Probe", "/.git/config"),
@@ -88,9 +88,9 @@ def run_tests() -> int:
     # Reset state
     client.get(f"{GATEWAY_URL}/waf/reset")
 
-    # ─────────────────────────────────────────────────────────────────────────
+    
     # TEST 3: Suspicious Headers & Anomalies (Layer 5)
-    # ─────────────────────────────────────────────────────────────────────────
+    
     total_tests += 1
     t0 = time.perf_counter()
     # Missing Host or suspicious accept header
@@ -104,9 +104,9 @@ def run_tests() -> int:
     # Reset state
     client.get(f"{GATEWAY_URL}/waf/reset")
 
-    # ─────────────────────────────────────────────────────────────────────────
+    
     # TEST 4: Burst Rate Limiting (Layer 2 & 3)
-    # ─────────────────────────────────────────────────────────────────────────
+    
     total_tests += 1
     print("\n  [i] Testing Burst Rate Limiter (Sending rapid request burst)...")
     
