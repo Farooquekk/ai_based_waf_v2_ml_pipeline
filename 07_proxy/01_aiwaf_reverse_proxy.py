@@ -43,9 +43,9 @@ TARGET_APP_URL = os.getenv("TARGET_APP_URL", "http://127.0.0.1:5000")
 AIWAF_THRESHOLD = float(os.getenv("AIWAF_THRESHOLD", "0.75"))
 AIWAF_DRY_RUN = os.getenv("AIWAF_DRY_RUN", "false").lower() == "true"
 AIWAF_MODEL_NAME = os.getenv("AIWAF_MODEL", "best")
-RATE_WINDOW = int(os.getenv("AIWAF_RATE_WINDOW", "60"))
-RATE_MAX = int(os.getenv("AIWAF_RATE_MAX", "500"))
-RATE_FLOOD = int(os.getenv("AIWAF_RATE_FLOOD", "150"))
+RATE_WINDOW = int(os.getenv("AIWAF_RATE_WINDOW", "5"))
+RATE_MAX = int(os.getenv("AIWAF_RATE_MAX", "30"))
+RATE_FLOOD = int(os.getenv("AIWAF_RATE_FLOOD", "60"))
 HEADER_BLOCK_SCORE = int(os.getenv("AIWAF_HEADER_SCORE", "80"))
 PROBE_LIMIT = int(os.getenv("AIWAF_PROBE_LIMIT", "5"))
 
@@ -265,31 +265,47 @@ class IPBlocklist:
         self._blocked.pop(ip, None)
         self._save()
 
+    def clear(self):
+        self._blocked.clear()
+        if os.path.exists(self.persist_path):
+            try:
+                os.remove(self.persist_path)
+            except Exception as e:
+                log.warning(f"Could not remove blocklist file: {e}")
+
     def list_all(self) -> Dict[str, Dict]:
         return dict(self._blocked)
 
 
 class RateLimiter:
-    def __init__(self):
-        self._windows: Dict[str, deque] = defaultdict(deque)
+    def __init__(self, max_requests: int = 20, window_seconds: int = 60, flood_limit: int = 50):
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self.flood_limit = flood_limit
+        self.requests: Dict[str, List[float]] = defaultdict(list)
 
-    def check(self, ip: str) -> Tuple[bool, str]:
+    def check(self, client_ip: str) -> Tuple[bool, str]:
         now = time.time()
-        win = self._windows[ip]
+        window_start = now - self.window_seconds
 
-        while win and win[0] < now - RATE_WINDOW:
-            win.popleft()
-        win.append(now)
+        # Keep timestamps within the window
+        reqs = [t for t in self.requests[client_ip] if t > window_start]
+        reqs.append(now)
+        self.requests[client_ip] = reqs
 
-        recent_burst = sum(1 for t in win if t > now - 5)
-        if recent_burst >= RATE_FLOOD:
-            return True, f"Flood ({recent_burst} reqs in 5s)"
-
-        if len(win) > RATE_MAX:
-            return True, f"Rate limit ({len(win)} reqs in {RATE_WINDOW}s)"
-
+        count = len(reqs)
+        if count > self.flood_limit:
+            return True, f"HTTP Flood detected ({count} req in {self.window_seconds}s)"
+        if count > self.max_requests:
+            return True, f"Rate limit exceeded ({count}/{self.max_requests} req in {self.window_seconds}s)"
         return False, ""
 
+    def is_rate_limited(self, client_ip: str) -> bool:
+        blocked, _ = self.check(client_ip)
+        return blocked
+
+    def clear(self):
+        self.requests.clear()
 
 class HeaderScorer:
     _SCANNER = re.compile(
@@ -339,6 +355,7 @@ class ExtensionProbeDetector:
 class RuleEngine:
     _SQLI = re.compile(
         r"('\s*(?:or|and)\s*'?\w+'?\s*=\s*'?\w+"
+        r"|(?:\b(?:or|and)\b\s+\(?\d+\s*=\s*\d+\)?)"
         r"|'\s*(?:or|and)\s*[\d\w]+"
         r"|\bunion\b.{0,30}\bselect\b"
         r"|\bselect\b.{0,50}\bfrom\b"
@@ -372,11 +389,11 @@ class RuleEngine:
     )
 
     _PATH = re.compile(
-        r"(\.\.[/\\]|%2e%2e[%2f%5c/\\]|%252e%252e|\.\.[%2f%5c]|\\\\\w+\\)",
+        r"(\.\.[/\\]|%2e%2e[%2f%5c/\\]|%252e%252e|\.\.[%2f%5c]|\\\\\w+\\"
+        r"|/\.env\b|/\.git\b|/wp-config\.php\b|/backup\.sql\b|/server-status\b)",
         re.I
     )
 
-    # Catches plain JNDI, nested lookups (${${lower:j}...), and colon-colon bypasses (${::-j}...)
     _LOG4SHELL = re.compile(
         r"(\$\{.*j.*n.*d.*i.*:"
         r"|\$\{.*(?::|-|lower|upper|base64|date|env|sys|main).*?\}"
@@ -404,11 +421,11 @@ class RuleEngine:
         if not query_and_body:
             query_and_body = payload
 
-        # De-obfuscate inline SQL comment splitting: UN/**/ION SE/**/LECT -> UNION SELECT
+        # De-obfuscate inline SQL comments
         normalized_payload = re.sub(r"/\*.*?\*/", " ", payload)
         normalized_payload = re.sub(r"\s+", " ", normalized_payload)
 
-        # De-obfuscate Log4J nested evaluations: ${lower:x} or ${::-x} -> x
+        # De-obfuscate Log4Shell nested lookups
         deobf_log4j = payload
         for _ in range(3):
             deobf_log4j = re.sub(r"\$\{(?:lower|upper):([a-zA-Z0-9_-]+)\}", r"\1", deobf_log4j, flags=re.I)
@@ -437,9 +454,13 @@ class RuleEngine:
         if method not in ("GET", "HEAD", "OPTIONS", "POST"):
             return False
 
-        # Fast discard of obvious attack signatures
+        # Fast discard of obvious attack signatures & sensitive probes
         raw_combined = f"{path}?{query_str} {ua}".lower()
-        if any(tok in raw_combined for tok in ("<script", "<svg", "<img", "javascript:", "${", "jndi:", "../", "..\\", "%2e%2e", "/*")):
+        if any(tok in raw_combined for tok in (
+            "<script", "<svg", "<img", "javascript:", "${", "jndi:",
+            "../", "..\\", "%2e%2e", "/*",
+            "/.env", "/.git", "/wp-config.php", "/backup.sql", "/server-status"
+        )):
             return False
 
         if method == "POST" and body_str:
@@ -453,6 +474,7 @@ class RuleEngine:
                 return False
 
         return True
+
 
 class WAFLogger:
     def __init__(self, log_path: str = os.path.join(LOG_DIR, "aiwaf_traffic.jsonl")):
@@ -560,7 +582,6 @@ class AIWAFMiddleware:
             body += message.get("body", b"")
             more_body = message.get("more_body", False)
 
-        # Multi-call compliant ASGI receive stream replayer (prevents 500 on POST forward)
         has_read = False
 
         async def replay_receive():
@@ -575,8 +596,14 @@ class AIWAFMiddleware:
         headers = {k.decode("utf-8").lower(): v.decode("utf-8", errors="replace") for k, v in scope.get("headers", [])}
         query_str = scope.get("query_string", b"").decode("utf-8", errors="replace")
         body_str = body.decode("utf-8", errors="replace")
+        
+        # --- THIS IS THE UPDATED PART ---
         client = scope.get("client")
-        client_ip = client[0] if client else "127.0.0.1"
+        raw_ip = client[0] if client else "127.0.0.1"
+        xff = headers.get("x-forwarded-for", "")
+        client_ip = xff.split(",")[0].strip() if xff else headers.get("x-real-ip", raw_ip)
+        # ---------------------------------
+
         scheme = scope.get("scheme", "http")
         server = scope.get("server", ("127.0.0.1", 8000))
         url_str = f"{scheme}://{server[0]}:{server[1]}{path}" + (f"?{query_str}" if query_str else "")
@@ -723,8 +750,8 @@ h1{{font-size:20px;font-weight:600;color:#111;letter-spacing:-.3px;margin-bottom
                 return
 
         # L7: Deterministic Rule Engine
-        payload_eval = normalise(url_str + " " + query_str + " " + body_str + " " + ua)
-        query_and_body = normalise(query_str + " " + body_str)
+        payload_eval = normalise(f"{path} {query_str} {body_str} {ua}")
+        query_and_body = normalise(f"{query_str} {body_str}")
         rule_blocked, rule_reason = self.rules.check(payload_eval, query_and_body)
         if rule_blocked and not self.dry_run:
             await send_block(f"Attack pattern: {rule_reason}", confidence=1.0, attack_type=rule_reason)
@@ -751,7 +778,6 @@ h1{{font-size:20px;font-weight:600;color:#111;letter-spacing:-.3px;margin-bottom
             iso_score = result["iso_score"]
             ae_anomaly = result["ae_anomaly"]
 
-            # Unknown attacks require 0.85+ confidence to prevent false positives on form inputs
             req_threshold = 0.85 if attack_type in ("unknown_attack", "") else self.threshold
             ml_block = is_mal and confidence >= req_threshold
             anomaly_block = (ae_anomaly or (iso_anomaly and iso_score > 0.85)) and confidence > 0.60
@@ -783,7 +809,10 @@ h1{{font-size:20px;font-weight:600;color:#111;letter-spacing:-.3px;margin-bottom
             log.error(f"[{request_id}] ML error: {e}")
 
         await self.app(scope, replay_receive, send)
+
+
 _app = FastAPI(title="AIWAF Engine v2", version="2.0.0")
+shared_waf_middleware: Optional[AIWAFMiddleware] = None
 
 
 @_app.get("/health")
@@ -797,9 +826,11 @@ async def waf_stats():
 
 
 @_app.get("/waf/reset")
-async def waf_reset():
-    shared_waf_logger.clear()
-    return {"message": "WAF logs cleared."}
+async def waf_reset(request: Request):
+    shared_blocklist.clear()
+    if shared_waf_middleware and hasattr(shared_waf_middleware, "rate"):
+        shared_waf_middleware.rate.clear()
+    return JSONResponse({"status": "ok", "message": "All IP bans, rate counters, and blocklists cleared."})
 
 
 @_app.get("/waf/blocklist")
@@ -821,7 +852,8 @@ async def unban_ip(ip: str):
 
 @_app.post("/waf/reload")
 async def waf_reload():
-    app.models.reload()
+    if shared_waf_middleware:
+        shared_waf_middleware.models.reload()
     return {"status": "success", "message": "Models hot-reloaded successfully."}
 
 
@@ -1171,7 +1203,8 @@ async def reverse_proxy_dispatcher(request: Request, path: str):
         return JSONResponse(status_code=500, content={"error": "Proxy Error", "details": str(e)})
 
 
-app = AIWAFMiddleware(_app)
+shared_waf_middleware = AIWAFMiddleware(_app)
+app = shared_waf_middleware
 
 
 if __name__ == "__main__":
