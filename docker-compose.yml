@@ -1,0 +1,50 @@
+services:
+  # 1. Target Vulnerable E-Commerce Store
+  target_app:
+    build: .
+    container_name: aiwaf_target_app
+    command: ["python", "11_vulnerable_target_app/01_vulnerable_ecommerce_app.py"]
+    networks:
+      - aiwaf_network
+    restart: unless-stopped
+
+  # 2. AIWAF Reverse Proxy Gateway
+  aiwaf_proxy:
+    build: .
+    container_name: aiwaf_proxy_gateway
+    command: ["python", "07_proxy/01_aiwaf_reverse_proxy.py", "--port", "8000", "--target", "http://target_app:5000"]
+    environment:
+      - TARGET_APP_URL=http://target_app:5000
+      - AIWAF_THRESHOLD=0.75
+      - AIWAF_RATE_MAX=20
+      - AIWAF_RATE_WINDOW=60
+    volumes:
+      - ./logs:/app/logs
+      - ./models:/app/models
+    ports:
+      - "8000:8000"
+    depends_on:
+      - target_app
+    networks:
+      - aiwaf_network
+    restart: unless-stopped
+
+  # 3. SOC Analytics Dashboard
+  soc_dashboard:
+    build: .
+    container_name: aiwaf_soc_dashboard
+    command: ["streamlit", "run", "10_soc_dashboard/app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    volumes:
+      - ./logs:/app/logs
+      - ./models:/app/models
+    ports:
+      - "8501:8501"
+    depends_on:
+      - aiwaf_proxy
+    networks:
+      - aiwaf_network
+    restart: unless-stopped
+
+networks:
+  aiwaf_network:
+    driver: bridge
